@@ -121,23 +121,28 @@ The polyfill picks the fastest way it has for each call:
 
 - In `bcadd()`, `bcsub()`, `bcmul()`, `bcdiv()`, `bcmod()` and `bcdivmod()`, numbers that fit in a PHP `int` are computed with `int` arithmetic. The digits are counted after the fractional parts of both operands are padded to the same length, without the decimal point (so `'1'` and `'0.000000000000000001'` count as 19 and 1 digits). The limit is 18 significant digits on 64-bit PHP and 9 on 32-bit; for `bcmul()` it applies to the digits of both operands together, and for `bcdiv()` to the dividend's digits plus `$scale`.
 - `bcadd()`, `bcsub()` and `bccomp()` work on the digit strings directly, so they are fast at any size, with or without ext-gmp. `bcfloor()`, `bcceil()` and `bcround()` are also plain string operations.
-- Everything else depends on the engine of [phpseclib](https://github.com/phpseclib/phpseclib)'s BigInteger. phpseclib uses its GMP engine when [ext-gmp](https://www.php.net/manual/en/book.gmp.php) is loaded, unless another engine is selected with `BigInteger::setEngine()` (as `run-benchmarks.php -e PHP64` does). With the GMP engine, the polyfill calls the `gmp_*` functions directly (`bcpowmod()` still goes through BigInteger); with the other engines, it uses BigInteger in pure PHP.
+- Everything else depends on the engine of [phpseclib](https://github.com/phpseclib/phpseclib)'s BigInteger. phpseclib uses its GMP engine when [ext-gmp](https://www.php.net/manual/en/book.gmp.php) is loaded, unless another engine is selected with `BigInteger::setEngine()` (as `run-benchmarks.php -e PHP64` does). With the GMP engine, the polyfill calls the `gmp_*` functions directly (`bcpowmod()` still goes through BigInteger).
+- With the other engines, multiplication, division, `bcsqrt()`, `bcpow()` and `bcpowmod()` are computed in pure PHP on limbs of 9 decimal digits (4 on 32-bit PHP), with Karatsuba multiplication for large numbers ([#127](https://github.com/nanasess/bcmath-polyfill/issues/127)). `bcpowmod()` uses PHP `int` arithmetic for a modulus of up to 3,037,000,499 (46,340 on 32-bit PHP), and leaves a modulus of more than 54 digits to phpseclib on 64-bit PHP.
 
-**Install ext-gmp if you work with large numbers.** Without it, multiplication and division of large numbers are hundreds of times slower than native, and `bcsqrt()`, `bcpow()` and `bcpowmod()` tens to hundreds of times slower (see the table below) ([#127](https://github.com/nanasess/bcmath-polyfill/issues/127)).
+**Install ext-gmp if you work with large numbers.** Without it, multiplication and division of large numbers are about 20–30x slower than native, against a few times with it (see the table below).
 
 ### Rough Guide
 
-Time per call, measured with PHP 8.5 on x86-64 (AMD Ryzen, Zen 3) and phpseclib 3.0.47. The numbers depend on the machine; use the ratio to native as the guide.
+Time per call, measured with PHP 8.5 on x86-64 (AMD Ryzen, Zen 3), with phpseclib 3.0.47 (with ext-gmp) and 3.0.59 (without ext-gmp). The numbers depend on the machine; use the ratio to native as the guide.
 
 | Operation | With ext-gmp | Without ext-gmp | Native bcmath |
 |---|---|---|---|
 | `bcadd()` / `bcmul()` / `bcdiv()` / `bccomp()`, small numbers (`'1234.5678'`, `'987.65'`) | ~2 µs (~20x) | ~2 µs (~20x) | ~0.1 µs |
 | `bcadd()`, 1,000 digits | 13 µs (~35x) | 13 µs (~35x) | 0.4 µs |
 | `bccomp()`, 1,000 digits | 2.4 µs (~15x) | 2.4 µs (~15x) | 0.16 µs |
-| `bcmul()`, 1,000 digits | 15 µs (~2x) | 3,600 µs (~460x) | 7.9 µs |
-| `bcdiv()`, 1,000 digits | 7.3 µs (~5x) | 1,300 µs (~950x) | 1.4 µs |
-| `bcsqrt()`, 1,000 digits, scale 50 | 7.4 µs (faster) | 9,000 µs (~33x) | 273 µs |
-| `bcpow('2', '1000')` | 2.5 µs (~2x) | 139 µs (~200x) | 0.7–1.4 µs |
+| `bcmul()`, 1,000 digits | 15 µs (~2x) | 210 µs (~27x) | 7.9 µs |
+| `bcmul()`, 10,000 digits | — | 8,000 µs (~14x) | 560 µs |
+| `bcdiv()`, 1,000 digits | 7.3 µs (~5x) | 17 µs (~20x) | 0.8–1.4 µs |
+| `bcdiv()`, 2,000 digits by 1,000 digits | — | 610 µs (~16x) | 38 µs |
+| `bcsqrt()`, 1,000 digits, scale 50 | 7.4 µs (faster) | 590 µs (~2x) | 273–320 µs |
+| `bcpow('2', '1000')` | 2.5 µs (~2x) | 22 µs (~30x) | 0.7–1.4 µs |
+| `bcpow('1.0001', '10000', 20)` | 924 µs (faster) | 48,000 µs (~15x) | 3,300 µs |
+| `bcpowmod('4', '13', '497')` | 8.0 µs (~8x) | 3.2 µs (~3x) | 1.0 µs |
 | `bcround()` / `bcfloor()` | ~1.4 µs (~20x) | ~1.4 µs (~20x) | ~0.07 µs |
 
 ### Performance Benchmarking
@@ -204,7 +209,7 @@ Average performance ratio: 6.62x
 Polyfill is on average 6.6x slower than native
 ```
 
-The same run with `-e PHP64` averages about 230x slower than native, mostly from multiplication, division, `bcpow()` and `bcsqrt()`.
+The same run with `-e PHP64` averages about 17x slower than native.
 
 ### GitHub Actions Integration
 
