@@ -60,6 +60,15 @@ final class DecimalLimbs
      */
     private const INT_MODULUS_MAX = \PHP_INT_SIZE >= 8 ? 3037000499 : 46340;
 
+    /** Bytes converted to or from limbs at a time: 256^BYTES * BASE fits in an int. */
+    private const BYTES = \PHP_INT_SIZE >= 8 ? 3 : 1;
+
+    /**
+     * self::powmod() widens its window by one bit for each of these lengths of the
+     * exponent in bits that is exceeded (the thresholds of phpseclib's slidingWindow()).
+     */
+    private const WINDOW_THRESHOLDS = [7, 25, 81, 241, 673, 1793];
+
     /**
      * $a * $b.
      *
@@ -133,8 +142,9 @@ final class DecimalLimbs
     /**
      * $base ** $exponent mod $modulus for $modulus > 1.
      *
-     * The exponent is consumed one decimal digit at a time from the most significant
-     * one, as r = r^10 * base^digit, so that it need not be converted to binary.
+     * A modulus that fits in an int is computed with ints, consuming the exponent one
+     * decimal digit at a time. A larger one is computed by the sliding window method on
+     * the bits of the exponent (HAC 14.85), with Barrett's reduction.
      *
      * @param string $base [0-9]+
      * @param string $exponent [0-9]+
@@ -154,45 +164,266 @@ final class DecimalLimbs
             return (string) self::powmodInt(self::fromDigits($base), $exponent, self::limbsValue($n));
         }
 
-        // Only the powers up to the largest digit of the exponent are used: an exponent
-        // of 1 needs just the base itself.
-        $maxDigit = (int) max(str_split($exponent));
-        $powers = self::digitPowers(self::divmod(self::fromDigits($base), $n)[1], $n, $maxDigit);
+        $bits = self::toBits($exponent);
+        $length = strlen($bits);
+        $window = 1;
+        foreach (self::WINDOW_THRESHOLDS as $threshold) {
+            if ($length > $threshold) {
+                ++$window;
+            }
+        }
+
+        $mu = self::barrettFactor($n);
+        $x = self::divmod(self::fromDigits($base), $n)[1];
+        // $odd[$i] = $x^$i mod $n for the odd $i below 2^$window
+        $odd = [1 => $x];
+        if ($window > 1) {
+            $square = self::reduce(self::square($x), $n, $mu);
+            for ($i = 3; $i < 1 << $window; $i += 2) {
+                $odd[$i] = self::reduce(self::mul($odd[$i - 2], $square), $n, $mu);
+            }
+        }
+
+        // The bits start with a 1, so the first window sets $result
         $result = [1];
-        $length = strlen($exponent);
-        for ($i = 0; $i < $length; ++$i) {
-            if ($i > 0) {
-                // r^10 = ((r^2)^2 * r)^2
-                $square = self::divmod(self::square($result), $n)[1];
-                $fifth = self::divmod(self::mul(self::divmod(self::square($square), $n)[1], $result), $n)[1];
-                $result = self::divmod(self::square($fifth), $n)[1];
+        $first = true;
+        for ($i = 0; $i < $length;) {
+            if ($bits[$i] === '0') {
+                $result = self::reduce(self::square($result), $n, $mu);
+                ++$i;
+
+                continue;
             }
-            $digit = ord($exponent[$i]) - 48;
-            if ($digit !== 0) {
-                $result = self::divmod(self::mul($result, $powers[$digit]), $n)[1];
+            // The longest run of at most $window bits from $i that ends with a 1
+            $end = min($i + $window, $length) - 1;
+            while ($bits[$end] === '0') {
+                --$end;
             }
+            $value = (int) bindec(substr($bits, $i, $end - $i + 1));
+            if ($first) {
+                $result = $odd[$value];
+                $first = false;
+            } else {
+                for ($j = $i; $j <= $end; ++$j) {
+                    $result = self::reduce(self::square($result), $n, $mu);
+                }
+                $result = self::reduce(self::mul($result, $odd[$value]), $n, $mu);
+            }
+            $i = $end + 1;
         }
 
         return self::toDigits($result);
     }
 
     /**
-     * $x^0 .. $x^$maxDigit mod $n, indexed by the exponent.
+     * The bytes of the binary representation of an integer, most significant first and
+     * without leading zero bytes ('' for zero).
      *
-     * @param array<int, int> $x below $n
-     * @param array<int, int> $n
-     * @param int $maxDigit 1..9
-     *
-     * @return array<int, array<int, int>>
+     * @param string $digits [0-9]+
      */
-    private static function digitPowers(array $x, array $n, int $maxDigit): array
+    public static function toBytes(string $digits): string
     {
-        $powers = [[1], $x];
-        for ($i = 2; $i <= $maxDigit; ++$i) {
-            $powers[] = self::divmod(self::mul($powers[$i - 1], $x), $n)[1];
+        $a = self::fromDigits($digits);
+        $chunks = [];
+        while (count($a) > 1 || $a[0] !== 0) {
+            [$a, $chunks[]] = self::divSmall($a, 1 << 8 * self::BYTES);
+        }
+        $bytes = '';
+        for ($i = count($chunks) - 1; $i >= 0; --$i) {
+            $bytes .= substr(pack('N', $chunks[$i]), 4 - self::BYTES);
         }
 
-        return $powers;
+        return ltrim($bytes, "\0");
+    }
+
+    /**
+     * The integer of the binary representation $bytes, most significant first.
+     *
+     * @return string (0|[1-9][0-9]*)
+     */
+    public static function fromBytes(string $bytes): string
+    {
+        $base = self::BASE;
+        $multiplier = 1 << 8 * self::BYTES;
+        $length = strlen($bytes);
+        $pad = (self::BYTES - $length % self::BYTES) % self::BYTES;
+        $bytes = str_repeat("\0", $pad).$bytes;
+        $length += $pad;
+        $a = [0];
+        for ($i = 0; $i < $length; $i += self::BYTES) {
+            // $a = $a * 256^BYTES + the next BYTES bytes
+            $carry = (int) hexdec(bin2hex(substr($bytes, $i, self::BYTES)));
+            foreach ($a as $j => $aj) {
+                $t = $aj * $multiplier + $carry;
+                $carry = intdiv($t, $base);
+                $a[$j] = $t - $carry * $base;
+            }
+            while ($carry > 0) {
+                $next = intdiv($carry, $base);
+                $a[] = $carry - $next * $base;
+                $carry = $next;
+            }
+        }
+
+        return self::toDigits(self::trim($a));
+    }
+
+    /**
+     * The bits of an integer above zero, most significant first: [1][01]*.
+     *
+     * @param string $digits [0-9]+
+     */
+    public static function toBits(string $digits): string
+    {
+        $bits = '';
+        foreach (str_split(self::toBytes($digits)) as $byte) {
+            $bits .= sprintf('%08b', ord($byte));
+        }
+
+        return ltrim($bits, '0');
+    }
+
+    /**
+     * floor(BASE^(2k) / $n) for a $n of k limbs, the factor of Barrett's reduction.
+     *
+     * @param array<int, int> $n
+     *
+     * @return array<int, int>
+     */
+    private static function barrettFactor(array $n): array
+    {
+        $power = array_fill(0, 2 * count($n), 0);
+        $power[] = 1;
+
+        return self::divmod($power, $n)[0];
+    }
+
+    /**
+     * $x mod $n for $x below BASE^(2k), where $n has k limbs, by Barrett's reduction
+     * (HAC 14.42).
+     *
+     * The quotient is estimated from the top limbs of $x and $mu, and is at most 2 below
+     * the true one, so that a product and a subtraction replace a long division.
+     *
+     * @param array<int, int> $x
+     * @param array<int, int> $n
+     * @param array<int, int> $mu self::barrettFactor($n)
+     *
+     * @return array<int, int>
+     */
+    private static function reduce(array $x, array $n, array $mu): array
+    {
+        $k = count($n);
+        if (count($x) < $k) {
+            return $x;
+        }
+
+        // q = floor(floor($x / BASE^(k-1)) * $mu / BASE^(k+1)), without the products
+        // below BASE^(k-1): they add up to less than (k + 1) * BASE^k, which makes q at
+        // most one smaller
+        $q = array_slice(self::mulHigh(array_slice($x, $k - 1), $mu, $k - 1), $k + 1);
+        if ($q === []) {
+            $r = $x;
+        } else {
+            // $x - $q * $n, which is below 3 * $n, from the bottom k + 1 limbs of both
+            $r = self::subtractLow(array_slice($x, 0, $k + 1), self::mulLow($q, $n, $k + 1));
+        }
+        while (self::compare($r, $n) >= 0) {
+            $r = self::subtract($r, $n);
+        }
+
+        return $r;
+    }
+
+    /**
+     * $a * $b without the products of two limbs below BASE^$from, with the carries of
+     * MUL_ROWS rows done in one pass. The products left out add up to less than
+     * min(count($a), count($b)) * BASE^($from + 1), and the result may have zero limbs
+     * at the top.
+     *
+     * @param array<int, int> $a
+     * @param array<int, int> $b
+     *
+     * @return array<int, int>
+     */
+    private static function mulHigh(array $a, array $b, int $from): array
+    {
+        $countA = count($a);
+        $countB = count($b);
+        $result = array_fill(0, $countA + $countB, 0);
+        $rows = 0;
+        for ($i = 0; $i < $countB; ++$i) {
+            $bi = $b[$i];
+            if ($bi !== 0) {
+                for ($j = max(0, $from - $i), $k = $i + $j; $j < $countA; ++$j) {
+                    $result[$k++] += $a[$j] * $bi;
+                }
+            }
+            if (++$rows === self::MUL_ROWS || $i === $countB - 1) {
+                self::carry($result, $i - $rows + 1, $i + $countA);
+                $rows = 0;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * The bottom $limit limbs of $a * $b, with the carries of MUL_ROWS rows done in one pass.
+     *
+     * @param array<int, int> $a
+     * @param array<int, int> $b
+     *
+     * @return array<int, int>
+     */
+    private static function mulLow(array $a, array $b, int $limit): array
+    {
+        $countA = count($a);
+        $countB = min(count($b), $limit);
+        $result = array_fill(0, $limit, 0);
+        $rows = 0;
+        for ($i = 0; $i < $countB; ++$i) {
+            $bi = $b[$i];
+            if ($bi !== 0) {
+                $end = min($countA, $limit - $i);
+                for ($j = 0, $k = $i; $j < $end; ++$j) {
+                    $result[$k++] += $a[$j] * $bi;
+                }
+            }
+            if (++$rows === self::MUL_ROWS || $i === $countB - 1) {
+                // The carry out of the top cell is dropped: the result is modulo BASE^$limit
+                self::carry($result, $i - $rows + 1, $limit);
+                $rows = 0;
+            }
+        }
+
+        return $result;
+    }
+
+    /**
+     * ($a - $b) mod BASE^count($b), for count($a) <= count($b).
+     *
+     * @param array<int, int> $a
+     * @param array<int, int> $b
+     *
+     * @return array<int, int>
+     */
+    private static function subtractLow(array $a, array $b): array
+    {
+        $base = self::BASE;
+        $borrow = 0;
+        foreach ($b as $i => $bi) {
+            $t = ($a[$i] ?? 0) - $bi - $borrow;
+            if ($t < 0) {
+                $b[$i] = $t + $base;
+                $borrow = 1;
+            } else {
+                $b[$i] = $t;
+                $borrow = 0;
+            }
+        }
+
+        return self::trim($b);
     }
 
     /**

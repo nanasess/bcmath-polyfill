@@ -122,13 +122,14 @@ The polyfill picks the fastest way it has for each call:
 - In `bcadd()`, `bcsub()`, `bcmul()`, `bcdiv()`, `bcmod()` and `bcdivmod()`, numbers that fit in a PHP `int` are computed with `int` arithmetic. The digits are counted after the fractional parts of both operands are padded to the same length, without the decimal point (so `'1'` and `'0.000000000000000001'` count as 19 and 1 digits). The limit is 18 significant digits on 64-bit PHP and 9 on 32-bit; for `bcmul()` it applies to the digits of both operands together, and for `bcdiv()` to the dividend's digits plus `$scale`.
 - `bcadd()`, `bcsub()` and `bccomp()` work on the digit strings directly, so they are fast at any size, with or without ext-gmp. `bcfloor()`, `bcceil()` and `bcround()` are also plain string operations.
 - Everything else depends on the engine of [phpseclib](https://github.com/phpseclib/phpseclib)'s BigInteger. phpseclib uses its GMP engine when [ext-gmp](https://www.php.net/manual/en/book.gmp.php) is loaded, unless another engine is selected with `BigInteger::setEngine()` (as `run-benchmarks.php -e PHP64` does). With the GMP engine, the polyfill calls the `gmp_*` functions directly (`bcpowmod()` still goes through BigInteger).
-- With the other engines, multiplication, division, `bcsqrt()`, `bcpow()` and `bcpowmod()` are computed in pure PHP on limbs of 9 decimal digits (4 on 32-bit PHP), with Karatsuba multiplication for large numbers ([#127](https://github.com/nanasess/bcmath-polyfill/issues/127)). `bcpowmod()` uses PHP `int` arithmetic for a modulus of up to 3,037,000,499 (46,340 on 32-bit PHP), and leaves a modulus of more than 54 digits to phpseclib on 64-bit PHP.
+- With the other engines, multiplication, division, `bcsqrt()` and `bcpow()` are computed in pure PHP on limbs of 9 decimal digits (4 on 32-bit PHP), with Karatsuba multiplication for large numbers ([#127](https://github.com/nanasess/bcmath-polyfill/issues/127)).
+- With the other engines, `bcpowmod()` uses PHP `int` arithmetic for a modulus of up to 3,037,000,499 (46,340 on 32-bit PHP). A larger odd modulus of up to 16,384 bits is computed by OpenSSL, as an RSA operation without padding, when [ext-openssl](https://www.php.net/manual/en/book.openssl.php) is loaded (the method of phpseclib's OpenSSL engine). Any other modulus is computed on the limbs with Barrett reduction.
 
 **Install ext-gmp if you work with large numbers.** Without it, multiplication and division of large numbers are about 20–30x slower than native, against a few times with it (see the table below).
 
 ### Rough Guide
 
-Time per call, measured with PHP 8.5 on x86-64 (AMD Ryzen, Zen 3), with phpseclib 3.0.47 (with ext-gmp) and 3.0.59 (without ext-gmp). The numbers depend on the machine; use the ratio to native as the guide.
+Time per call, measured with PHP 8.5 on x86-64 (AMD Ryzen, Zen 3), with phpseclib 3.0.47 (with ext-gmp) and 3.0.59 (without ext-gmp). The `bcpowmod()` rows of large numbers were measured with phpseclib 4.0.4 and OpenSSL 3.6, with an exponent as long as the modulus. The numbers depend on the machine; use the ratio to native as the guide.
 
 | Operation | With ext-gmp | Without ext-gmp | Native bcmath |
 |---|---|---|---|
@@ -143,6 +144,10 @@ Time per call, measured with PHP 8.5 on x86-64 (AMD Ryzen, Zen 3), with phpsecli
 | `bcpow('2', '1000')` | 2.5 µs (~2x) | 22 µs (~30x) | 0.7–1.4 µs |
 | `bcpow('1.0001', '10000', 20)` | 924 µs (faster) | 48,000 µs (~15x) | 3,300 µs |
 | `bcpowmod('4', '13', '497')` | 8.0 µs (~8x) | 3.2 µs (~3x) | 1.0 µs |
+| `bcpowmod()`, 100 digits (odd modulus) | 66 µs (faster) | 234 µs (faster) | 985 µs |
+| `bcpowmod()`, 100 digits (even modulus) | 56 µs (faster) | 4,000 µs (~4x) | 963 µs |
+| `bcpowmod()`, 300 digits | 388 µs (faster) | 460 µs (faster) | 15,000 µs |
+| `bcpowmod()`, 1,000 digits | 8,300 µs (faster) | 107,000 µs (faster) | 476,000 µs |
 | `bcround()` / `bcfloor()` | ~1.4 µs (~20x) | ~1.4 µs (~20x) | ~0.07 µs |
 
 ### Performance Benchmarking
@@ -236,6 +241,7 @@ Trigger via GitHub Actions UI:
 
 - For numbers that fit in an `int` (see above), the polyfill is about 20x slower than native, whichever engine is used. This is mostly argument validation and normalization, and is adequate for most applications.
 - With large numbers, install ext-gmp. With it, multiplication and division are within a few times of native, and `bcsqrt()` and some `bcpow()` calls (such as `bcpow('1.0001', '10000', 20)`) can be faster than native.
+- Without ext-gmp, `bcpowmod()` with large numbers needs ext-openssl to be fast: it is faster than native for an odd modulus with ext-openssl, and several times slower than native without it.
 - For performance-critical code, use the native bcmath extension.
 
 ## ⚠️ Known Limitations

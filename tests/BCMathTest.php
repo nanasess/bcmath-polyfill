@@ -2784,10 +2784,26 @@ final class BCMathTest extends TestCase
 
         yield 'powmod with the smallest modulus above the int one on 32-bit PHP' => ['powmod', ['98765', '4321', '46341'], '6083'];
 
-        // A modulus of more than 54 digits is left to phpseclib on 64-bit PHP.
-        yield 'powmod with a modulus of 54 digits' => ['powmod', ['2', '1000', str_repeat('9', 53).'3'], '215468798101604771669475090818940752211293100280540507'];
+        // A larger modulus is computed by OpenSSL when it is odd and has at most 16384 bits,
+        // and otherwise on limbs with Barrett's reduction.
+        $m521 = '6864797660130609714981900799081393217269435300143305409394463459185543183397656052122559640661454554977296311391480858037121987999716643812574028291115057151';
 
-        yield 'powmod with a modulus of 55 digits' => ['powmod', ['2', '1000', str_repeat('9', 54).'3'], '596368631356867011220027378919197130098848041825132410'];
+        yield "powmod by OpenSSL: Fermat's little theorem for the prime 2^521 - 1" => ['powmod', ['3', substr($m521, 0, -1).'0', $m521], '1'];
+
+        yield 'powmod by OpenSSL with a negative base and an odd exponent' => ['powmod', ['-'.substr($m521, 0, -1).'0', '65537', $m521], '-'.substr($m521, 0, -1).'0'];
+
+        // OpenSSL takes an exponent below the modulus, so a longer one is split into chunks.
+        // 3^(3 * (p - 1) + 1) mod p = 3 for the prime p.
+        yield 'powmod by OpenSSL with an exponent above the modulus' => ['powmod', ['3', '20594392980391829144945702397244179651808305900429916228183390377556629550192968156367678921984363664931888934174442574111365963999149931437722084873345171451', $m521], '3'];
+
+        // 10^930 - 1 has 3090 bits, and OpenSSL takes an exponent of at most 64 bits for more
+        // than 3072 bits. 10^e mod (10^930 - 1) = 10^(e mod 930).
+        yield 'powmod by OpenSSL with a modulus above 3072 bits and an exponent above 64 bits' => ['powmod', ['10', '1'.str_repeat('0', 19).'1', str_repeat('9', 930)], '1'.str_repeat('0', 491)];
+
+        yield 'powmod with an even modulus, which OpenSSL does not take' => ['powmod', ['2', '1000', str_repeat('9', 59).'8'], '284004318440280371536622279310241569748407730388029383587986'];
+
+        // 10^4940 - 1 has 16411 bits.
+        yield 'powmod with a modulus above 16384 bits, which OpenSSL does not take' => ['powmod', ['10', '65537', str_repeat('9', 4940)], '1'.str_repeat('0', 1317)];
     }
 
     /**
