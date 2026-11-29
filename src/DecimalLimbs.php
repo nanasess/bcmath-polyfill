@@ -145,12 +145,19 @@ final class DecimalLimbs
     public static function powmod(string $base, string $exponent, string $modulus): string
     {
         $exponent = ltrim($exponent, '0');
+        if ($exponent === '') {
+            // x^0 mod n = 1 for n > 1
+            return '1';
+        }
         $n = self::fromDigits($modulus);
         if (count($n) <= 2 && self::limbsValue($n) <= self::INT_MODULUS_MAX) {
             return (string) self::powmodInt(self::fromDigits($base), $exponent, self::limbsValue($n));
         }
 
-        $powers = self::digitPowers(self::divmod(self::fromDigits($base), $n)[1], $n);
+        // Only the powers up to the largest digit of the exponent are used: an exponent
+        // of 1 needs just the base itself.
+        $maxDigit = (int) max(str_split($exponent));
+        $powers = self::digitPowers(self::divmod(self::fromDigits($base), $n)[1], $n, $maxDigit);
         $result = [1];
         $length = strlen($exponent);
         for ($i = 0; $i < $length; ++$i) {
@@ -170,17 +177,18 @@ final class DecimalLimbs
     }
 
     /**
-     * $x^0 .. $x^9 mod $n, indexed by the exponent.
+     * $x^0 .. $x^$maxDigit mod $n, indexed by the exponent.
      *
      * @param array<int, int> $x below $n
      * @param array<int, int> $n
+     * @param int $maxDigit 1..9
      *
      * @return array<int, array<int, int>>
      */
-    private static function digitPowers(array $x, array $n): array
+    private static function digitPowers(array $x, array $n, int $maxDigit): array
     {
         $powers = [[1], $x];
-        for ($i = 2; $i < 10; ++$i) {
+        for ($i = 2; $i <= $maxDigit; ++$i) {
             $powers[] = self::divmod(self::mul($powers[$i - 1], $x), $n)[1];
         }
 
