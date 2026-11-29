@@ -67,10 +67,21 @@ abstract class BCMath
      * bcpow() calls gmp_pow() only for results of at most this many digits (about 415 MB).
      *
      * GMP aborts the process when a number exceeds its size limit, which cannot be caught.
-     * Larger results are left to phpseclib, which runs out of memory_limit like the native
-     * extension.
+     * Larger results are left to DecimalLimbs, which runs out of memory_limit like the
+     * native extension.
      */
     private const GMP_POW_MAX_DIGITS = 1000000000;
+
+    /**
+     * Without GMP, bcpowmod() uses DecimalLimbs for a modulus of at most this many digits.
+     *
+     * A larger modulus is left to phpseclib, whose modular exponentiation (with OpenSSL
+     * when it is available) is about as fast from 50 to 70 digits, and up to ten times
+     * faster from 100 digits (#127). On
+     * 32-bit PHP DecimalLimbs is used for any modulus, because phpseclib 4's PHP32
+     * engine throws a TypeError for numbers of more than 10 digits.
+     */
+    private const LIMB_POWMOD_MAX_DIGITS = 54;
 
     /**
      * Canonical rounding-mode tokens shared by the string-digit rounding core.
@@ -327,7 +338,8 @@ abstract class BCMath
      * Whether phpseclib computes with the GMP extension, so that GMP can be called directly.
      *
      * The engine is looked up on every call, because BigInteger::setEngine() can change it.
-     * Without GMP, the calculations go through phpseclib's BigInteger.
+     * Without GMP, large numbers are multiplied and divided with DecimalLimbs, which is
+     * much faster than phpseclib's pure PHP engines (#127).
      */
     private static function usesGmp(): bool
     {
@@ -442,6 +454,18 @@ abstract class BCMath
     }
 
     /**
+     * Give an unsigned result of DecimalLimbs the sign, unless it is zero.
+     *
+     * @param string $magnitude (0|[1-9][0-9]*)
+     *
+     * @return string '-'?(0|[1-9][0-9]*), without '-' for zero
+     */
+    private static function withSign(string $magnitude, bool $negative): string
+    {
+        return $negative && $magnitude !== self::DEFAULT_NUMBER ? '-'.$magnitude : $magnitude;
+    }
+
+    /**
      * The product of two signed digit strings.
      *
      * @return string '-'?[0-9]+
@@ -452,7 +476,10 @@ abstract class BCMath
             return gmp_strval(gmp_mul(gmp_init($a, 10), gmp_init($b, 10)));
         }
 
-        return (string) (new BigInteger($a))->multiply(new BigInteger($b));
+        return self::withSign(
+            DecimalLimbs::multiply(ltrim($a, '-'), ltrim($b, '-')),
+            ($a[0] === '-') !== ($b[0] === '-')
+        );
     }
 
     /**
@@ -467,9 +494,9 @@ abstract class BCMath
             return gmp_strval(gmp_div_q(gmp_init($a, 10), gmp_init($b, 10), GMP_ROUND_ZERO));
         }
 
-        [$quotient] = (new BigInteger($a))->divide(new BigInteger($b));
+        [$quotient] = DecimalLimbs::divide(ltrim($a, '-'), ltrim($b, '-'));
 
-        return (string) $quotient;
+        return self::withSign($quotient, ($a[0] === '-') !== ($b[0] === '-'));
     }
 
     /**
@@ -490,13 +517,13 @@ abstract class BCMath
             ];
         }
 
-        // phpseclib's divide() returns a non-negative remainder, so it is derived from the
-        // quotient as a - b * quotient to get the sign of the dividend.
-        $num1Big = new BigInteger($a);
-        $num2Big = new BigInteger($b);
-        [$quotient] = $num1Big->divide($num2Big);
+        [$quotient, $remainder] = DecimalLimbs::divide(ltrim($a, '-'), ltrim($b, '-'));
+        $negative = $a[0] === '-';
 
-        return [(string) $quotient, (string) $num1Big->subtract($num2Big->multiply($quotient))];
+        return [
+            self::withSign($quotient, $negative !== ($b[0] === '-')),
+            self::withSign($remainder, $negative),
+        ];
     }
 
     /**
@@ -1062,20 +1089,7 @@ abstract class BCMath
             return gmp_strval(gmp_pow(gmp_init($base, 10), $exponent));
         }
 
-        // Square-and-multiply: about 2 * log2(exponent) multiplications instead of one
-        // per unit of the exponent.
-        $r = new BigInteger(1);
-        $square = new BigInteger($base);
-        for ($n = $exponent; $n > 0; $n >>= 1) {
-            if (($n & 1) === 1) {
-                $r = $r->multiply($square);
-            }
-            if ($n > 1) {
-                $square = $square->multiply($square);
-            }
-        }
-
-        return (string) $r;
+        return DecimalLimbs::pow($base, $exponent);
     }
 
     /**
@@ -1116,14 +1130,20 @@ abstract class BCMath
         // The result is |x|^e mod |n|, with the sign of x^e (the remainder of a
         // truncated division), so the sign of the modulus does not matter.
         // Anything mod ±1 is 0, even for a zero exponent.
-        if (ltrim($modulusInt, '-') === '1') {
+        $absModulus = ltrim($modulusInt, '-');
+        if ($absModulus === '1') {
             $z = self::DEFAULT_NUMBER;
         } elseif ($exponentInt === self::DEFAULT_NUMBER) {
             $z = '1';
+        } elseif (!self::usesGmp() && (\PHP_INT_SIZE < 8 || strlen($absModulus) <= self::LIMB_POWMOD_MAX_DIGITS)) {
+            $z = self::withSign(
+                DecimalLimbs::powmod(ltrim($baseInt, '-'), $exponentInt, $absModulus),
+                $baseInt[0] === '-' && self::lastDigitValue($exponentInt) % 2 === 1
+            );
         } else {
             $x = new BigInteger($baseInt);
             $e = new BigInteger($exponentInt);
-            $n = new BigInteger(ltrim($modulusInt, '-'));
+            $n = new BigInteger($absModulus);
             $z = (string) $x->abs()->powMod($e, $n);
             if ($x->isNegative() && $e->isOdd() && $z !== self::DEFAULT_NUMBER) {
                 $z = '-'.$z;
@@ -1168,35 +1188,9 @@ abstract class BCMath
         $digits = $digits === '' ? self::DEFAULT_NUMBER : $digits;
         $root = self::usesGmp()
             ? gmp_strval(gmp_sqrt(gmp_init($digits, 10)))
-            : (string) self::integerSquareRoot(new BigInteger($digits));
+            : DecimalLimbs::sqrt($digits);
 
         return self::formatDigits($root, $scale, $scale);
-    }
-
-    /**
-     * floor(sqrt(n)) for a non-negative integer, by Newton's method.
-     */
-    private static function integerSquareRoot(BigInteger $n): BigInteger
-    {
-        $one = new BigInteger(1);
-        if ($n->compare($one) <= 0) {
-            return $n;
-        }
-
-        // Start from a power of ten that is at least sqrt(n). From above, Newton's
-        // method decreases monotonically to floor(sqrt(n)) and then stops decreasing.
-        $x = new BigInteger('1'.str_repeat('0', intdiv(strlen((string) $n) + 1, 2)));
-        while (true) {
-            [$quotient] = $n->divide($x);
-            // Halve with a shift, not divide(): with phpseclib's PHP64 engine, a quotient
-            // returned by divide() gives a wrong result when it is used as a divisor
-            // (seen with phpseclib 3.0.47 and 4.0.4).
-            $y = $x->add($quotient)->bitwise_rightShift(1);
-            if ($y->compare($x) >= 0) {
-                return $x;
-            }
-            $x = $y;
-        }
     }
 
     /**

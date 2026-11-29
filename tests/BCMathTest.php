@@ -2756,6 +2756,38 @@ final class BCMathTest extends TestCase
         yield 'negative power of a large base' => ['pow', ['-1234567890123.45', '-3', 50], '-0.00000000000000000000000000000000000053144101434891'];
 
         yield 'square root of a large number' => ['sqrt', ['999999999999999999999999999999999999999999999999999999999999999999999999', 5], '999999999999999999999999999999999999.99999'];
+
+        // Without GMP, these are computed on limbs of 9 digits (4 on 32-bit PHP) by DecimalLimbs (#127).
+        // Operands of 48 limbs and more are multiplied with Karatsuba's method.
+        yield 'square of 500 digits (Karatsuba)' => ['mul', [str_repeat('9', 500), str_repeat('9', 500), 0], str_repeat('9', 499).'8'.str_repeat('0', 499).'1'];
+
+        yield '1000 digits times 450 digits (unbalanced Karatsuba)' => ['mul', [str_repeat('9', 1000), str_repeat('9', 450), 0], str_repeat('9', 449).'8'.str_repeat('9', 550).str_repeat('0', 449).'1'];
+
+        yield 'negative product of large numbers' => ['mul', ['-'.str_repeat('9', 500), str_repeat('9', 500), 0], '-'.str_repeat('9', 499).'8'.str_repeat('0', 499).'1'];
+
+        // The first estimate of the quotient limb is one too large, so the divisor is added back
+        // (Algorithm D, step D6) on 64-bit PHP.
+        yield 'quotient limb estimated one too large' => ['divmod', ['999999997000000002999999997000000001', '999999999000000000999999999'], ['999999997', '999999999000000000999999998']];
+
+        yield 'quotient limb estimated one too large, with lower limbs' => ['divmod', ['999999997000000002999999997000000001000000000000000000000000123', '999999999000000000999999999000000000000000000000000456'], ['999999997', '999999999000000000999999997999999999999999544000001491']];
+
+        yield 'remainder takes the sign of the dividend' => ['divmod', ['-999999997000000002999999997000000001', '999999999000000000999999999'], ['-999999997', '-999999999000000000999999998']];
+
+        yield 'square root of 10^1000 - 1' => ['sqrt', [str_repeat('9', 1000), 0], str_repeat('9', 500)];
+
+        // A modulus of at most 3037000499 (46340 on 32-bit PHP) is computed with PHP integers.
+        yield 'powmod with the largest int modulus' => ['powmod', ['123456789', '987654321', '3037000499'], '2722213508'];
+
+        yield 'powmod with the smallest modulus above the int one' => ['powmod', ['123456789', '987654321', '3037000500'], '191827089'];
+
+        yield 'powmod with the largest int modulus on 32-bit PHP' => ['powmod', ['98765', '4321', '46340'], '345'];
+
+        yield 'powmod with the smallest modulus above the int one on 32-bit PHP' => ['powmod', ['98765', '4321', '46341'], '6083'];
+
+        // A modulus of more than 54 digits is left to phpseclib on 64-bit PHP.
+        yield 'powmod with a modulus of 54 digits' => ['powmod', ['2', '1000', str_repeat('9', 53).'3'], '215468798101604771669475090818940752211293100280540507'];
+
+        yield 'powmod with a modulus of 55 digits' => ['powmod', ['2', '1000', str_repeat('9', 54).'3'], '596368631356867011220027378919197130098848041825132410'];
     }
 
     /**
