@@ -2814,9 +2814,15 @@ final class BCMathTest extends TestCase
     public function testPowmodLeavesNoOpenSslError(): void
     {
         $original = BigInteger::getEngine();
+        $engine = \PHP_INT_SIZE >= 8 ? 'PHP64' : 'PHP32';
 
         try {
-            BigInteger::setEngine(\PHP_INT_SIZE >= 8 ? 'PHP64' : 'PHP32');
+            try {
+                BigInteger::setEngine($engine);
+            } catch (\Exception $e) {
+                // PHP64 is not available on Windows with JIT enabled.
+                $this->markTestSkipped("The {$engine} engine is not available: {$e->getMessage()}");
+            }
             while (openssl_error_string() !== false);
 
             $this->assertSame('8', BCMath::powmod('2', '3', '10000000019'));
