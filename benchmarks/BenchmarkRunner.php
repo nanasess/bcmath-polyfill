@@ -11,6 +11,7 @@ class BenchmarkRunner
 
     private array $results = [];
     private bool $nativeAvailable;
+    private bool $withoutGmp;
     private bool $gmp;
 
     /**
@@ -21,13 +22,14 @@ class BenchmarkRunner
     {
         $this->nativeAvailable = extension_loaded('bcmath');
 
-        // Set every time, since the setting is static and stays for the next runner
-        BCMath::useGmp($withoutGmp ? false : null);
+        $this->withoutGmp = $withoutGmp;
         $this->gmp = !$withoutGmp && extension_loaded('gmp');
     }
 
     public function run(): void
     {
+        // Set on each run, since the setting is static and another runner may have changed it
+        BCMath::useGmp($this->withoutGmp ? false : null);
         $this->printHeader();
 
         // Basic operations
