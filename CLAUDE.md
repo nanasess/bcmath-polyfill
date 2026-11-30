@@ -43,11 +43,11 @@ composer install
 
 1. **lib/bcmath.php**: bcmath関数のポリフィル実装。各bcmath関数（bcadd、bcmul等）をBCMathクラスのメソッドにデリゲートする。
 
-2. **src/BCMath.php**: bcmath関数の実際の計算ロジックを実装。スケール（小数点以下の桁数）の管理も行う。大きい数は、ext-gmp があれば `gmp_*` を直接呼び、無ければ下の 2 クラスで計算する。テストとベンチマークでは `BCMath::useGmp(false)` (`@internal`) で GMP を使わない経路に切り替える (GMP は実行中に外せないため)。
+2. **src/BCMath.php**: bcmath関数の実際の計算ロジックを実装。スケール（小数点以下の桁数）の管理も行う。加減算と比較は、GMP の有無によらず桁の文字列のまま計算する (`addDigits()` など)。それ以外の大きい数の演算 (乗除算・平方根・累乗・累乗剰余) は、ext-gmp があれば `gmp_*` を直接呼び、無ければ下の 2 クラスで計算する。テストとベンチマークでは `BCMath::useGmp(false)` (`@internal`) で GMP を使わない経路に切り替える (GMP は実行中に外せないため)。
 
 3. **src/DecimalLimbs.php** (`@internal`): GMP が無いときの乗除算・平方根・累乗・累乗剰余を、10^9 進 (32bit PHP は 10^4 進) の limb で計算する。
 
-4. **src/OpenSslPowmod.php** (`@internal`): GMP が無いときの `bcpowmod()` を、ext-openssl のパディングなしの RSA 暗号化で計算する。OpenSSL が受け付けない法 (偶数、16384 ビット超) や失敗時は null を返し、DecimalLimbs に回す。
+4. **src/OpenSslPowmod.php** (`@internal`): GMP が無いときの `bcpowmod()` を、ext-openssl のパディングなしの RSA 暗号化で計算する。BCMath が使うのは法が 11 桁 (`OPENSSL_POWMOD_MIN_DIGITS`) 以上のときだけで、それより小さい法は DecimalLimbs で計算する (3,037,000,499 以下、32bit PHP では 46,340 以下は `int` で)。OpenSSL が受け付けない法 (偶数、16384 ビット超) や失敗時は null を返し、DecimalLimbs に回す。
 
 5. **tests/BCMathTest.php**: 各bcmath関数の動作を検証するユニットテスト。
 

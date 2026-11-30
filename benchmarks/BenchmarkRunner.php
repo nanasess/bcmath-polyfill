@@ -21,9 +21,8 @@ class BenchmarkRunner
     {
         $this->nativeAvailable = extension_loaded('bcmath');
 
-        if ($withoutGmp) {
-            BCMath::useGmp(false);
-        }
+        // Set every time, since the setting is static and stays for the next runner
+        BCMath::useGmp($withoutGmp ? false : null);
         $this->gmp = !$withoutGmp && extension_loaded('gmp');
     }
 
