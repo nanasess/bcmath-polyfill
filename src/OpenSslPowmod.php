@@ -101,16 +101,14 @@ final class OpenSslPowmod
      */
     private static function encrypt(string $x, string $e, string $n): ?string
     {
+        $result = null;
         $key = openssl_pkey_get_public(self::publicKey($n, $e));
-        if ($key === false
-            || !openssl_public_encrypt($x, $result, $key, OPENSSL_NO_PADDING)
-            || !\is_string($result)) {
-            self::clearErrors();
+        $ok = $key !== false && openssl_public_encrypt($x, $result, $key, OPENSSL_NO_PADDING);
+        // PHP 8.1 leaves an error in the queue even on success, since it first tries to
+        // read the PEM as a certificate
+        self::clearErrors();
 
-            return null;
-        }
-
-        return $result;
+        return $ok && \is_string($result) ? $result : null;
     }
 
     /**
@@ -188,7 +186,7 @@ final class OpenSslPowmod
 
     /**
      * Empty OpenSSL's error queue, so that openssl_error_string() does not return the
-     * errors of a failure here.
+     * errors of the calls here.
      */
     private static function clearErrors(): void
     {

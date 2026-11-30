@@ -2807,6 +2807,26 @@ final class BCMathTest extends TestCase
     }
 
     /**
+     * bcpowmod() by OpenSSL leaves no error in OpenSSL's error queue, including the one
+     * that PHP 8.1 leaves on success (#130).
+     */
+    #[RequiresPhpExtension('openssl')]
+    public function testPowmodLeavesNoOpenSslError(): void
+    {
+        $original = BigInteger::getEngine();
+
+        try {
+            BigInteger::setEngine(\PHP_INT_SIZE >= 8 ? 'PHP64' : 'PHP32');
+            while (openssl_error_string() !== false);
+
+            $this->assertSame('8', BCMath::powmod('2', '3', '10000000019'));
+            $this->assertFalse(openssl_error_string());
+        } finally {
+            BigInteger::setEngine($original[0], [$original[1]]);
+        }
+    }
+
+    /**
      * @param list<int|string>    $args
      * @param list<string>|string $expected
      */
