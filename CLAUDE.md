@@ -43,15 +43,17 @@ composer install
 
 1. **lib/bcmath.php**: bcmath関数のポリフィル実装。各bcmath関数（bcadd、bcmul等）をBCMathクラスのメソッドにデリゲートする。
 
-2. **src/BCMath.php**: phpseclibのBigIntegerクラスを使用してbcmath関数の実際の計算ロジックを実装。スケール（小数点以下の桁数）の管理も行う。
+2. **src/BCMath.php**: bcmath関数の実際の計算ロジックを実装。スケール（小数点以下の桁数）の管理も行う。大きい数は、ext-gmp があれば `gmp_*` を直接呼び、無ければ下の 2 クラスで計算する。テストとベンチマークでは `BCMath::useGmp(false)` (`@internal`) で GMP を使わない経路に切り替える (GMP は実行中に外せないため)。
 
-3. **lib/BigInteger.php**: `bcmath_compat\Math\BigInteger` を、インストールされている phpseclib 3 (`phpseclib3\Math\BigInteger`) または 4 (`phpseclib4\Math\BigInteger`) へ `class_alias` する。src/BCMath.php はこのエイリアスのみを参照する。composer の `files` autoload で eager に読み込む必要がある（型チェックは autoload を発火しないこと、`--classmap-authoritative` では PSR-4 フォールバックが効かないことが理由）。
+3. **src/DecimalLimbs.php** (`@internal`): GMP が無いときの乗除算・平方根・累乗・累乗剰余を、10^9 進 (32bit PHP は 10^4 進) の limb で計算する。
 
-4. **tests/BCMathTest.php**: 各bcmath関数の動作を検証するユニットテスト。
+4. **src/OpenSslPowmod.php** (`@internal`): GMP が無いときの `bcpowmod()` を、ext-openssl のパディングなしの RSA 暗号化で計算する。OpenSSL が受け付けない法 (偶数、16384 ビット超) や失敗時は null を返し、DecimalLimbs に回す。
+
+5. **tests/BCMathTest.php**: 各bcmath関数の動作を検証するユニットテスト。
 
 ### 依存関係
 
-- **phpseclib/phpseclib** (`^3.0 || ^4.0`): 任意精度演算のためのBigIntegerクラスを提供。4.0 で名前空間が `phpseclib3` → `phpseclib4` に変わったため、上記エイリアスで吸収している
+- 実行時の依存パッケージは無い。ext-gmp と ext-openssl は任意 (`suggest`) で、あれば大きい数が速くなる。2.0 で phpseclib への依存をやめた (#127)
 - **PHPUnit**: テストフレームワーク（開発時のみ）
 - **PHP_CodeSniffer**: コードスタイルチェック（開発時のみ）
 

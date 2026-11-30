@@ -19,7 +19,7 @@
 - ✅ Complete bcmath extension polyfill for PHP 8.1+
 - ✅ Supports all PHP 8.4+ bcmath functions including `bcfloor()`, `bcceil()`, `bcround()`, and `bcdivmod()`
 - ✅ PHP 8.5 and 8.6 compatibility tested and verified
-- ✅ Zero dependencies in production (uses phpseclib for arbitrary precision math)
+- ✅ Zero dependencies in production (uses ext-gmp and ext-openssl when they are loaded)
 - ✅ Seamless fallback when bcmath extension is not available
 - ✅ 100% compatible with native bcmath functions
 
@@ -30,6 +30,16 @@ Install via [Composer](https://getcomposer.org/):
 ```bash
 composer require nanasess/bcmath-polyfill
 ```
+
+[ext-gmp](https://www.php.net/manual/en/book.gmp.php) and [ext-openssl](https://www.php.net/manual/en/book.openssl.php) are optional, and make large numbers faster (see [Performance](#-performance)).
+
+### Upgrading from 1.x
+
+2.0 no longer depends on [phpseclib](https://github.com/phpseclib/phpseclib) ([#127](https://github.com/nanasess/bcmath-polyfill/issues/127)). The results of the `bc*` functions do not change.
+
+- `phpseclib/phpseclib` is not installed with this package any more. If your code uses phpseclib, require it yourself.
+- `BigInteger::setEngine()` no longer affects the polyfill. It uses ext-gmp whenever it is loaded.
+- The `bcmath_compat\Math\BigInteger` alias is removed, and so are the methods of `bcmath_compat\BCMath` that took a `BigInteger`: `format()`, `isNegative()`, and the protected `prepareBigIntegerInputs()` and `formatFinalResult()`.
 
 ## 🔧 Usage
 
@@ -121,15 +131,15 @@ The polyfill picks the fastest way it has for each call:
 
 - In `bcadd()`, `bcsub()`, `bcmul()`, `bcdiv()`, `bcmod()` and `bcdivmod()`, numbers that fit in a PHP `int` are computed with `int` arithmetic. The digits are counted after the fractional parts of both operands are padded to the same length, without the decimal point (so `'1'` and `'0.000000000000000001'` count as 19 and 1 digits). The limit is 18 significant digits on 64-bit PHP and 9 on 32-bit; for `bcmul()` it applies to the digits of both operands together, and for `bcdiv()` to the dividend's digits plus `$scale`.
 - `bcadd()`, `bcsub()` and `bccomp()` work on the digit strings directly, so they are fast at any size, with or without ext-gmp. `bcfloor()`, `bcceil()` and `bcround()` are also plain string operations.
-- Everything else depends on the engine of [phpseclib](https://github.com/phpseclib/phpseclib)'s BigInteger. phpseclib uses its GMP engine when [ext-gmp](https://www.php.net/manual/en/book.gmp.php) is loaded, unless another engine is selected with `BigInteger::setEngine()` (as `run-benchmarks.php -e PHP64` does). With the GMP engine, the polyfill calls the `gmp_*` functions directly (`bcpowmod()` still goes through BigInteger).
-- With the other engines, multiplication, division, `bcsqrt()` and `bcpow()` are computed in pure PHP on limbs of 9 decimal digits (4 on 32-bit PHP), with Karatsuba multiplication for large numbers ([#127](https://github.com/nanasess/bcmath-polyfill/issues/127)).
-- With the other engines, `bcpowmod()` uses PHP `int` arithmetic for a modulus of up to 3,037,000,499 (46,340 on 32-bit PHP). A larger odd modulus of up to 16,384 bits is computed by OpenSSL, as an RSA operation without padding, when [ext-openssl](https://www.php.net/manual/en/book.openssl.php) is loaded (the method of phpseclib's OpenSSL engine). Any other modulus is computed on the limbs with Barrett reduction.
+- Everything else calls the `gmp_*` functions when [ext-gmp](https://www.php.net/manual/en/book.gmp.php) is loaded.
+- Without ext-gmp, multiplication, division, `bcsqrt()` and `bcpow()` are computed in pure PHP on limbs of 9 decimal digits (4 on 32-bit PHP), with Karatsuba multiplication for large numbers ([#127](https://github.com/nanasess/bcmath-polyfill/issues/127)).
+- Without ext-gmp, `bcpowmod()` uses PHP `int` arithmetic for a modulus of up to 3,037,000,499 (46,340 on 32-bit PHP). A larger odd modulus of up to 16,384 bits is computed by OpenSSL, as an RSA operation without padding, when [ext-openssl](https://www.php.net/manual/en/book.openssl.php) is loaded. Any other modulus is computed on the limbs with Barrett reduction.
 
 **Install ext-gmp if you work with large numbers.** Without it, multiplication and division of large numbers are about 20–30x slower than native, against a few times with it (see the table below).
 
 ### Rough Guide
 
-Time per call, measured with PHP 8.5 on x86-64 (AMD Ryzen, Zen 3), with phpseclib 3.0.47 (with ext-gmp) and 3.0.59 (without ext-gmp). The `bcpowmod()` rows of large numbers were measured with phpseclib 4.0.4 and OpenSSL 3.6, with an exponent as long as the modulus. The numbers depend on the machine; use the ratio to native as the guide.
+Time per call, measured with PHP 8.5 on x86-64 (AMD Ryzen, Zen 3). The `bcpowmod()` rows of large numbers were measured with OpenSSL 3.6, with an exponent as long as the modulus. The numbers depend on the machine; use the ratio to native as the guide.
 
 | Operation | With ext-gmp | Without ext-gmp | Native bcmath |
 |---|---|---|---|
@@ -167,8 +177,8 @@ php benchmarks/run-benchmarks.php -f json -o results.json
 php benchmarks/run-benchmarks.php -f csv -o results.csv
 php benchmarks/run-benchmarks.php -f markdown -o BENCHMARK.md
 
-# Measure without ext-gmp (phpseclib's pure-PHP engine)
-php benchmarks/run-benchmarks.php -e PHP64
+# Measure without ext-gmp, even when it is loaded
+php benchmarks/run-benchmarks.php --without-gmp
 
 # Show help
 php benchmarks/run-benchmarks.php --help
@@ -184,14 +194,14 @@ The benchmark tests include:
 
 #### Interpreting Results
 
-Each line shows the total time of all iterations for the native function and the polyfill, and their ratio. The `BigInteger engine` line shows whether the polyfill used ext-gmp (`GMP`) or the pure-PHP engine (`PHP64`). Excerpt of a run with ext-gmp:
+Each line shows the total time of all iterations for the native function and the polyfill, and their ratio. The `Polyfill uses ext-gmp` line shows whether the polyfill computed with ext-gmp. Excerpt of a run with ext-gmp:
 
 ```
 BCMath Performance Benchmark
 ========================================
 Iterations per test: 10000
 Native BCMath: Available
-BigInteger engine: GMP
+Polyfill uses ext-gmp: Yes
 ========================================
 
 Basic Operations
@@ -214,7 +224,7 @@ Average performance ratio: 6.62x
 Polyfill is on average 6.6x slower than native
 ```
 
-The same run with `-e PHP64` averages about 17x slower than native.
+The same run with `--without-gmp` averages about 17x slower than native.
 
 ### GitHub Actions Integration
 
@@ -239,7 +249,7 @@ Trigger via GitHub Actions UI:
 
 ### Performance Considerations
 
-- For numbers that fit in an `int` (see above), the polyfill is about 20x slower than native, whichever engine is used. This is mostly argument validation and normalization, and is adequate for most applications.
+- For numbers that fit in an `int` (see above), the polyfill is about 20x slower than native, with or without ext-gmp. This is mostly argument validation and normalization, and is adequate for most applications.
 - With large numbers, install ext-gmp. With it, multiplication and division are within a few times of native, and `bcsqrt()` and some `bcpow()` calls (such as `bcpow('1.0001', '10000', 20)`) can be faster than native.
 - Without ext-gmp, `bcpowmod()` with large numbers needs ext-openssl to be fast: it is faster than native for an odd modulus with ext-openssl, and several times slower than native without it.
 - For performance-critical code, use the native bcmath extension.
@@ -288,8 +298,8 @@ including the PHP 8.4 additions — for environments **with or without** the ext
 | **RoundingMode enum** (all 8 modes)            | ❌                             | ✅                              | ✅                                       |
 | Arbitrary-precision rounding (no float fallback)| ❌                            | ✅ (pure string algorithm)      | ✅ (pure string algorithm)               |
 | `RoundingMode` is a *pure* enum (native shape) | —                              | ✅                              | ✅                                       |
-| Implementation of rounding                     | —                              | Pure string digits             | Pure string digits (phpseclib elsewhere) |
-| Extra dependency                               | phpseclib                      | none                            | phpseclib                                |
+| Implementation of rounding                     | —                              | Pure string digits             | Pure string digits                       |
+| Extra dependency                               | phpseclib                      | none                            | none (ext-gmp / ext-openssl optional)    |
 | **PHP 8.2+ deprecations**                      | ⚠️ Warnings                    | ✅ Fixed                        | ✅ Fixed                                 |
 | **Active maintenance**                         | ❌ Limited                     | ✅ Active                       | ✅ Active                                |
 | **CI/CD (PHP versions)**                       | GitHub Actions (8.1, 8.2, 8.3) | 7.2+                            | GitHub Actions (8.1, 8.2, 8.3, 8.4, 8.5, 8.6) |

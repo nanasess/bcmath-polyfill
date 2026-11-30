@@ -3,7 +3,6 @@
 namespace bcmath_compat\Benchmarks;
 
 use bcmath_compat\BCMath;
-use bcmath_compat\Math\BigInteger;
 
 class BenchmarkRunner
 {
@@ -12,21 +11,20 @@ class BenchmarkRunner
 
     private array $results = [];
     private bool $nativeAvailable;
-    private string $engine;
+    private bool $gmp;
 
     /**
-     * @param null|string $engine phpseclib BigInteger engine to use for the polyfill
-     *                            (GMP, PHP64 or PHP32); null keeps phpseclib's default
+     * @param bool $withoutGmp compute without ext-gmp even when it is loaded, as on a
+     *                         system without it
      */
-    public function __construct(?string $engine = null)
+    public function __construct(bool $withoutGmp = false)
     {
         $this->nativeAvailable = extension_loaded('bcmath');
 
-        if ($engine !== null) {
-            // The modular exponentiation engines that do not use the bcmath extension
-            BigInteger::setEngine($engine, $engine === 'GMP' ? ['DefaultEngine'] : ['OpenSSL', 'DefaultEngine']);
+        if ($withoutGmp) {
+            BCMath::useGmp(false);
         }
-        $this->engine = BigInteger::getEngine()[0];
+        $this->gmp = !$withoutGmp && extension_loaded('gmp');
     }
 
     public function run(): void
@@ -309,7 +307,7 @@ class BenchmarkRunner
         echo "========================================\n";
         echo "Iterations per test: " . self::ITERATIONS . "\n";
         echo "Native BCMath: " . ($this->nativeAvailable ? 'Available' : 'Not Available') . "\n";
-        echo "BigInteger engine: " . $this->engine . "\n";
+        echo "Polyfill uses ext-gmp: " . ($this->gmp ? 'Yes' : 'No') . "\n";
         echo "========================================\n\n";
     }
 

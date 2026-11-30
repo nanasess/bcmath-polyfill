@@ -3,7 +3,6 @@
 // declare(strict_types=1);
 
 use bcmath_compat\BCMath;
-use bcmath_compat\Math\BigInteger;
 use PHPUnit\Framework\Attributes\CoversNothing;
 use PHPUnit\Framework\Attributes\DataProvider;
 use PHPUnit\Framework\Attributes\RequiresPhp;
@@ -2445,40 +2444,16 @@ final class BCMathTest extends TestCase
     }
 
     /**
-     * The phpseclib engines that do not use GMP or bcmath.
-     *
-     * @return iterable<string, array{string}>
+     * bcsqrt() without GMP, computed with DecimalLimbs (#127).
      */
-    public static function provideSqrtWithEngineWithoutGmpCases(): iterable
+    public function testSqrtWithoutGmp(): void
     {
-        yield 'PHP64' => ['PHP64'];
-
-        yield 'PHP32' => ['PHP32'];
-    }
-
-    /**
-     * bcsqrt() with phpseclib's pure PHP engines, which are used when GMP is not
-     * available: PHP64 on 64-bit PHP and PHP32 on 32-bit PHP.
-     *
-     * With the PHP64 engine, a quotient returned by BigInteger::divide() gives a
-     * wrong result when it is used as a divisor, so the square root must not do that.
-     */
-    #[DataProvider('provideSqrtWithEngineWithoutGmpCases')]
-    public function testSqrtWithEngineWithoutGmp(string $engine): void
-    {
-        $original = BigInteger::getEngine();
-
         try {
-            try {
-                BigInteger::setEngine($engine);
-            } catch (\Exception $e) {
-                // PHP64 is not available on 32-bit PHP, nor on Windows with JIT enabled.
-                $this->markTestSkipped("The {$engine} engine is not available: {$e->getMessage()}");
-            }
+            BCMath::useGmp(false);
             $this->assertSame('1.41421356237309504880168872420969807856967187537694', BCMath::sqrt('2', 50));
             $this->assertSame('11111.11110499999999887499999', BCMath::sqrt('123456789.987654321', 23));
         } finally {
-            BigInteger::setEngine($original[0], [$original[1]]);
+            BCMath::useGmp(null);
         }
     }
 
@@ -2633,7 +2608,7 @@ final class BCMathTest extends TestCase
     #[DataProvider('provideFormatCases')]
     public function testFormat(string $digits, ?int $scale, int $pad, string $expected): void
     {
-        $this->assertSame($expected, BCMath::format(new BigInteger($digits), $scale, $pad));
+        $this->assertSame($expected, (new \ReflectionMethod(BCMath::class, 'formatDigits'))->invoke(null, $digits, $scale, $pad));
     }
 
     /**
@@ -2641,7 +2616,7 @@ final class BCMathTest extends TestCase
      *
      * On 64-bit PHP, operands of up to 18 significant digits (a product or a scaled
      * dividend of up to 18 digits in total) are computed with PHP integers, and
-     * larger ones with BigInteger. The expected values are from the native extension.
+     * larger ones with GMP or DecimalLimbs. The expected values are from the native extension.
      *
      * @return iterable<string, array{string, array{string, string, int}, list<string>|string}>
      */
@@ -2649,7 +2624,7 @@ final class BCMathTest extends TestCase
     {
         yield '18 digits each, largest sum on the int path' => ['add', ['999999999999999999', '999999999999999999', 0], '1999999999999999998'];
 
-        yield '19 digits, BigInteger path' => ['add', ['9999999999999999999', '1', 0], '10000000000000000000'];
+        yield '19 digits, big number path' => ['add', ['9999999999999999999', '1', 0], '10000000000000000000'];
 
         yield 'PHP_INT_MAX plus one' => ['add', ['9223372036854775807', '1', 0], '9223372036854775808'];
 
@@ -2665,7 +2640,7 @@ final class BCMathTest extends TestCase
 
         yield '9 by 9 digits, largest product on the int path' => ['mul', ['999999999', '999999999', 0], '999999998000000001'];
 
-        yield '9 by 10 digits, BigInteger path' => ['mul', ['999999999', '9999999999', 0], '9999999989000000001'];
+        yield '9 by 10 digits, big number path' => ['mul', ['999999999', '9999999999', 0], '9999999989000000001'];
 
         yield 'product of fractions' => ['mul', ['-0.000000001', '0.000000001', 20], '-0.00000000000000000100'];
 
@@ -2691,7 +2666,7 @@ final class BCMathTest extends TestCase
 
         yield '18-digit dividend' => ['mod', ['999999999999999999', '1000000007', 0], '48'];
 
-        yield '19-digit dividend, BigInteger path' => ['mod', ['9999999999999999999', '1000000007', 0], '489'];
+        yield '19-digit dividend, big number path' => ['mod', ['9999999999999999999', '1000000007', 0], '489'];
 
         yield 'divmod truncates the quotient' => ['divmod', ['-7', '2', 0], ['-3', '-1']];
 
@@ -2710,7 +2685,7 @@ final class BCMathTest extends TestCase
 
     /**
      * Large numbers, which bcadd()/bcsub() compute on the digit strings in chunks of
-     * 18 digits (9 on 32-bit PHP), and the other functions with GMP or phpseclib (#123).
+     * 18 digits (9 on 32-bit PHP), and the other functions with GMP or DecimalLimbs (#123).
      * The expected values are from the native extension.
      *
      * @return iterable<string, array{string, list<int|string>, list<string>|string}>
@@ -2813,22 +2788,14 @@ final class BCMathTest extends TestCase
     #[RequiresPhpExtension('openssl')]
     public function testPowmodLeavesNoOpenSslError(): void
     {
-        $original = BigInteger::getEngine();
-        $engine = \PHP_INT_SIZE >= 8 ? 'PHP64' : 'PHP32';
-
         try {
-            try {
-                BigInteger::setEngine($engine);
-            } catch (\Exception $e) {
-                // PHP64 is not available on Windows with JIT enabled.
-                $this->markTestSkipped("The {$engine} engine is not available: {$e->getMessage()}");
-            }
+            BCMath::useGmp(false);
             while (openssl_error_string() !== false);
 
             $this->assertSame('8', BCMath::powmod('2', '3', '10000000019'));
             $this->assertFalse(openssl_error_string());
         } finally {
-            BigInteger::setEngine($original[0], [$original[1]]);
+            BCMath::useGmp(null);
         }
     }
 
@@ -2839,38 +2806,14 @@ final class BCMathTest extends TestCase
     #[DataProvider('provideLargeNumbersCases')]
     public function testLargeNumbers(string $method, array $args, array|string $expected): void
     {
-        foreach ($this->enginesWithoutBcmath() as $engine) {
-            $original = BigInteger::getEngine();
-
+        // With GMP when it is loaded, and without it
+        foreach (\extension_loaded('gmp') ? [null, false] : [false] as $gmpMode) {
             try {
-                BigInteger::setEngine($engine, $engine === 'GMP' ? ['DefaultEngine'] : ['OpenSSL', 'DefaultEngine']);
-                $this->assertSame($expected, BCMath::$method(...$args), "with the {$engine} engine"); // @phpstan-ignore-line argument.type
+                BCMath::useGmp($gmpMode);
+                $this->assertSame($expected, BCMath::$method(...$args), $gmpMode === null ? 'with GMP' : 'without GMP'); // @phpstan-ignore-line argument.type
             } finally {
-                BigInteger::setEngine($original[0], [$original[1]]);
+                BCMath::useGmp(null);
             }
         }
-    }
-
-    /**
-     * The phpseclib engines that compute without the bcmath extension.
-     *
-     * @return list<string>
-     */
-    private function enginesWithoutBcmath(): array
-    {
-        $engines = [];
-        foreach (['GMP', \PHP_INT_SIZE >= 8 ? 'PHP64' : 'PHP32'] as $engine) {
-            $original = BigInteger::getEngine();
-
-            try {
-                BigInteger::setEngine($engine);
-                $engines[] = $engine;
-            } catch (\Exception) {
-            } finally {
-                BigInteger::setEngine($original[0], [$original[1]]);
-            }
-        }
-
-        return $engines;
     }
 }

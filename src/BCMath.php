@@ -12,20 +12,18 @@
 
 namespace bcmath_compat;
 
-use bcmath_compat\Math\BigInteger;
-
 /**
  * BCMath Emulation Class.
  *
- * Provides arbitrary precision arithmetic operations using phpseclib's BigInteger
- * (phpseclib 3 or 4, resolved through the bcmath_compat\Math\BigInteger alias).
+ * Provides arbitrary precision arithmetic operations. Large numbers are computed with
+ * the GMP extension when it is loaded, and otherwise with DecimalLimbs and OpenSslPowmod.
  * All arithmetic methods follow a standardized 5-phase processing pattern:
  *
  * **Standard 5-Phase Processing Pattern:**
  * - **Phase 1:** Argument validation and normalization
  * - **Phase 2:** Scale resolution (using INI defaults if needed)
- * - **Phase 3:** Number processing and BigInteger preparation
- * - **Phase 4:** Calculation execution using BigInteger operations
+ * - **Phase 3:** Number processing
+ * - **Phase 4:** Calculation execution
  * - **Phase 5:** Result formatting and normalization
  *
  * **Architecture Guidelines:**
@@ -42,6 +40,9 @@ abstract class BCMath
      * Default scale parameter for all bc math functions.
      */
     private static ?int $scale = null;
+
+    /** Set by self::useGmp(): null to use GMP when it is loaded. */
+    private static ?bool $useGmp = null;
 
     /**
      * Common constants used throughout the class.
@@ -278,21 +279,6 @@ abstract class BCMath
     }
 
     /**
-     * Prepare two numbers for BigInteger operations by parsing and padding.
-     *
-     * Parses decimal numbers, pads fractional parts to equal length, and converts
-     * to BigInteger for precise arithmetic. Implements Phase 3 processing.
-     *
-     * @return array{0: BigInteger, 1: BigInteger, 2: int} Array containing [num1Big, num2Big, maxPad]
-     */
-    protected static function prepareBigIntegerInputs(string $num1, string $num2): array
-    {
-        [$digits1, $digits2, $maxPad] = self::prepareDigitInputs($num1, $num2);
-
-        return [new BigInteger($digits1), new BigInteger($digits2), $maxPad];
-    }
-
-    /**
      * Scale two numbers to integers with the same number of fraction digits.
      *
      * The fractional parts are padded to equal length and the decimal point is
@@ -336,16 +322,31 @@ abstract class BCMath
     }
 
     /**
-     * Whether phpseclib computes with the GMP extension, so that GMP can be called directly.
+     * Whether large numbers are computed with the GMP extension.
      *
-     * The engine is looked up on every call, because BigInteger::setEngine() can change it.
-     * Without GMP, large numbers are multiplied and divided with DecimalLimbs, which is
-     * much faster than phpseclib's pure PHP engines, and bcpowmod() uses OpenSslPowmod
-     * or DecimalLimbs, so phpseclib's engines compute nothing (#127).
+     * Without GMP, they are computed with DecimalLimbs, and bcpowmod() with OpenSslPowmod
+     * when OpenSSL takes the numbers (#127).
      */
     private static function usesGmp(): bool
     {
-        return BigInteger::getEngine()[0] === 'GMP';
+        return self::$useGmp ?? \extension_loaded('gmp');
+    }
+
+    /**
+     * Compute without GMP even when it is loaded (false), or decide by whether it is
+     * loaded (null, the default).
+     *
+     * For tests and benchmarks of the computation without GMP, which cannot unload the
+     * extension.
+     *
+     * @internal
+     */
+    public static function useGmp(?bool $use): void
+    {
+        if ($use === true && !\extension_loaded('gmp')) {
+            throw new \LogicException('The gmp extension is not loaded');
+        }
+        self::$useGmp = $use;
     }
 
     /**
@@ -529,18 +530,10 @@ abstract class BCMath
     }
 
     /**
-     * Format the final result from BigInteger calculation.
+     * Format the final result, a signed digit string or a PHP integer.
      *
      * Applies scale formatting and zero normalization. Implements Phase 5
      * of the standard processing pattern for most arithmetic operations.
-     */
-    protected static function formatFinalResult(BigInteger $result, int $scale, int $pad = 0): string
-    {
-        return self::formatDigitsResult((string) $result, $scale, $pad);
-    }
-
-    /**
-     * Like self::formatFinalResult(), for a signed digit string or a PHP integer.
      */
     private static function formatDigitsResult(int|string $digits, int $scale, int $pad = 0): string
     {
@@ -737,17 +730,9 @@ abstract class BCMath
     }
 
     /**
-     * Formats numbers.
+     * Formats a signed digit string ('-'?[0-9]+) with $pad fraction digits.
      *
      * Places the decimal place at the appropriate place, adds trailing 0's as appropriate, etc
-     */
-    public static function format(BigInteger $x, ?int $scale = null, int $pad = 0): string
-    {
-        return self::formatDigits((string) $x, $scale, $pad);
-    }
-
-    /**
-     * Like self::format(), for a signed digit string ('-'?[0-9]+).
      */
     private static function formatDigits(string $digits, ?int $scale = null, int $pad = 0): string
     {
@@ -776,14 +761,6 @@ abstract class BCMath
         }
 
         return $fraction !== '' ? $sign.$integer.'.'.$fraction : $sign.$integer;
-    }
-
-    /**
-     * Negativity Test.
-     */
-    public static function isNegative(BigInteger $x): bool
-    {
-        return $x->isNegative();
     }
 
     /**
@@ -1137,23 +1114,17 @@ abstract class BCMath
             $z = self::DEFAULT_NUMBER;
         } elseif ($exponentInt === self::DEFAULT_NUMBER) {
             $z = '1';
-        } elseif (!self::usesGmp()) {
+        } else {
             $absBase = ltrim($baseInt, '-');
-            $z = self::withSign(
-                (strlen($absModulus) >= self::OPENSSL_POWMOD_MIN_DIGITS
+            if (self::usesGmp()) {
+                $magnitude = gmp_strval(gmp_powm(gmp_init($absBase, 10), gmp_init($exponentInt, 10), gmp_init($absModulus, 10)));
+            } else {
+                $magnitude = (strlen($absModulus) >= self::OPENSSL_POWMOD_MIN_DIGITS
                     ? OpenSslPowmod::powmod($absBase, $exponentInt, $absModulus)
                     : null)
-                ?? DecimalLimbs::powmod($absBase, $exponentInt, $absModulus),
-                $baseInt[0] === '-' && self::lastDigitValue($exponentInt) % 2 === 1
-            );
-        } else {
-            $x = new BigInteger($baseInt);
-            $e = new BigInteger($exponentInt);
-            $n = new BigInteger($absModulus);
-            $z = (string) $x->abs()->powMod($e, $n);
-            if ($x->isNegative() && $e->isOdd() && $z !== self::DEFAULT_NUMBER) {
-                $z = '-'.$z;
+                    ?? DecimalLimbs::powmod($absBase, $exponentInt, $absModulus);
             }
+            $z = self::withSign($magnitude, $baseInt[0] === '-' && self::lastDigitValue($exponentInt) % 2 === 1);
         }
 
         // Phase 5: Result formatting
