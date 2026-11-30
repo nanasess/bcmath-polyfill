@@ -38,7 +38,8 @@
         "rector/rector": "^2.1"
     },
     "suggest": {
-        "ext-gmp": "Will enable faster math operations"
+        "ext-gmp": "Will enable faster math operations",
+        "ext-openssl": "Will enable faster bcpowmod() for large numbers without ext-gmp"
     },
     "autoload": {
         "files": ["lib/BigInteger.php", "lib/bcmath.php", "lib/RoundingMode.php"],

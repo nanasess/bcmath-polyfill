@@ -73,15 +73,16 @@ abstract class BCMath
     private const GMP_POW_MAX_DIGITS = 1000000000;
 
     /**
-     * Without GMP, bcpowmod() uses DecimalLimbs for a modulus of at most this many digits.
+     * Without GMP, bcpowmod() tries OpenSslPowmod for a modulus of at least this many
+     * digits, and uses DecimalLimbs when OpenSSL is not available or does not take the
+     * numbers (an even modulus, or one of more than 16384 bits).
      *
-     * A larger modulus is left to phpseclib, whose modular exponentiation (with OpenSSL
-     * when it is available) is about as fast from 50 to 70 digits, and up to ten times
-     * faster from 100 digits (#127). On
-     * 32-bit PHP DecimalLimbs is used for any modulus, because phpseclib 4's PHP32
-     * engine throws a TypeError for numbers of more than 10 digits.
+     * OpenSSL is faster than DecimalLimbs for a modulus that does not fit in an int,
+     * which DecimalLimbs computes with ints: about as fast for 11 digits with an exponent
+     * of 200 digits, and 10 to 130 times faster for 300 digits, measured with PHP 8.5 and
+     * OpenSSL 3.6 (#127).
      */
-    private const LIMB_POWMOD_MAX_DIGITS = 54;
+    private const OPENSSL_POWMOD_MIN_DIGITS = 11;
 
     /**
      * Canonical rounding-mode tokens shared by the string-digit rounding core.
@@ -339,7 +340,8 @@ abstract class BCMath
      *
      * The engine is looked up on every call, because BigInteger::setEngine() can change it.
      * Without GMP, large numbers are multiplied and divided with DecimalLimbs, which is
-     * much faster than phpseclib's pure PHP engines (#127).
+     * much faster than phpseclib's pure PHP engines, and bcpowmod() uses OpenSslPowmod
+     * or DecimalLimbs, so phpseclib's engines compute nothing (#127).
      */
     private static function usesGmp(): bool
     {
@@ -1135,9 +1137,13 @@ abstract class BCMath
             $z = self::DEFAULT_NUMBER;
         } elseif ($exponentInt === self::DEFAULT_NUMBER) {
             $z = '1';
-        } elseif (!self::usesGmp() && (\PHP_INT_SIZE < 8 || strlen($absModulus) <= self::LIMB_POWMOD_MAX_DIGITS)) {
+        } elseif (!self::usesGmp()) {
+            $absBase = ltrim($baseInt, '-');
             $z = self::withSign(
-                DecimalLimbs::powmod(ltrim($baseInt, '-'), $exponentInt, $absModulus),
+                (strlen($absModulus) >= self::OPENSSL_POWMOD_MIN_DIGITS
+                    ? OpenSslPowmod::powmod($absBase, $exponentInt, $absModulus)
+                    : null)
+                ?? DecimalLimbs::powmod($absBase, $exponentInt, $absModulus),
                 $baseInt[0] === '-' && self::lastDigitValue($exponentInt) % 2 === 1
             );
         } else {
