@@ -38,9 +38,9 @@ if (!function_exists('bcadd')) {
      *
      * @param null|int $scale optional
      */
-    function bcadd(string $left_operand, string $right_operand, ?int $scale = null): string
+    function bcadd(string $num1, string $num2, ?int $scale = null): string
     {
-        return BCMath::add($left_operand, $right_operand, $scale);
+        return BCMath::add($num1, $num2, $scale);
     }
 
     /**
@@ -48,9 +48,9 @@ if (!function_exists('bcadd')) {
      *
      * @param null|int $scale optional
      */
-    function bccomp(string $left_operand, string $right_operand, ?int $scale = null): int
+    function bccomp(string $num1, string $num2, ?int $scale = null): int
     {
-        return BCMath::comp($left_operand, $right_operand, $scale);
+        return BCMath::comp($num1, $num2, $scale);
     }
 
     /**
@@ -58,9 +58,9 @@ if (!function_exists('bcadd')) {
      *
      * @param null|int $scale optional
      */
-    function bcdiv(string $dividend, string $divisor, ?int $scale = null): string
+    function bcdiv(string $num1, string $num2, ?int $scale = null): string
     {
-        return BCMath::div($dividend, $divisor, $scale);
+        return BCMath::div($num1, $num2, $scale);
     }
 
     /**
@@ -68,9 +68,9 @@ if (!function_exists('bcadd')) {
      *
      * @param null|int $scale optional
      */
-    function bcmod(string $dividend, string $divisor, ?int $scale = null): string
+    function bcmod(string $num1, string $num2, ?int $scale = null): string
     {
-        return BCMath::mod($dividend, $divisor, $scale);
+        return BCMath::mod($num1, $num2, $scale);
     }
 
     /**
@@ -78,9 +78,9 @@ if (!function_exists('bcadd')) {
      *
      * @param null|int $scale optional
      */
-    function bcmul(string $dividend, string $divisor, ?int $scale = null): string
+    function bcmul(string $num1, string $num2, ?int $scale = null): string
     {
-        return BCMath::mul($dividend, $divisor, $scale);
+        return BCMath::mul($num1, $num2, $scale);
     }
 
     /**
@@ -116,9 +116,9 @@ if (!function_exists('bcadd')) {
      *
      * @param null|int $scale optional
      */
-    function bcsqrt(string $operand, ?int $scale = null): string
+    function bcsqrt(string $num, ?int $scale = null): string
     {
-        return BCMath::sqrt($operand, $scale);
+        return BCMath::sqrt($num, $scale);
     }
 
     /**
@@ -126,9 +126,9 @@ if (!function_exists('bcadd')) {
      *
      * @param null|int $scale optional
      */
-    function bcsub(string $left_operand, string $right_operand, ?int $scale = null): string
+    function bcsub(string $num1, string $num2, ?int $scale = null): string
     {
-        return BCMath::sub($left_operand, $right_operand, $scale);
+        return BCMath::sub($num1, $num2, $scale);
     }
 }
 

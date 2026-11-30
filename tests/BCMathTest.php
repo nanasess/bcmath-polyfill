@@ -2816,4 +2816,32 @@ final class BCMathTest extends TestCase
             }
         }
     }
+
+    /**
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function provideNativeParameterNamesCases(): iterable
+    {
+        // Test classes are not autoloaded
+        require_once __DIR__.'/BCMathWithoutExtensionTest.php';
+
+        return BCMathWithoutExtensionTest::provideParameterNamesMatchNativeCases();
+    }
+
+    /**
+     * The parameter names that BCMathWithoutExtensionTest expects of the polyfill are those
+     * of the native functions (#81).
+     *
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideNativeParameterNamesCases')]
+    public function testNativeParameterNames(string $function, array $expected): void
+    {
+        $reflection = new \ReflectionFunction($function);
+        if (!$reflection->isInternal()) {
+            $this->markTestSkipped("{$function}() is not native on this PHP version");
+        }
+
+        $this->assertSame($expected, array_map(static fn (\ReflectionParameter $parameter): string => $parameter->name, $reflection->getParameters()));
+    }
 }

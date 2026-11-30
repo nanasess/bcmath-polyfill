@@ -312,4 +312,84 @@ final class BCMathWithoutExtensionTest extends TestCase
         $this->assertSame('0.000000000000000001', bcadd('0.000000000000000001', '0', 18));
         $this->assertSame('0.000000000000000002', bcadd('0.000000000000000001', '0.000000000000000001', 18));
     }
+
+    /**
+     * The parameter names of the native functions (#81). BCMathTest checks them against
+     * the native functions.
+     *
+     * @return iterable<string, array{string, list<string>}>
+     */
+    public static function provideParameterNamesMatchNativeCases(): iterable
+    {
+        yield 'bcadd' => ['bcadd', ['num1', 'num2', 'scale']];
+
+        yield 'bcsub' => ['bcsub', ['num1', 'num2', 'scale']];
+
+        yield 'bcmul' => ['bcmul', ['num1', 'num2', 'scale']];
+
+        yield 'bcdiv' => ['bcdiv', ['num1', 'num2', 'scale']];
+
+        yield 'bcmod' => ['bcmod', ['num1', 'num2', 'scale']];
+
+        yield 'bccomp' => ['bccomp', ['num1', 'num2', 'scale']];
+
+        yield 'bcpow' => ['bcpow', ['num', 'exponent', 'scale']];
+
+        yield 'bcpowmod' => ['bcpowmod', ['num', 'exponent', 'modulus', 'scale']];
+
+        yield 'bcsqrt' => ['bcsqrt', ['num', 'scale']];
+
+        yield 'bcscale' => ['bcscale', ['scale']];
+
+        yield 'bcfloor' => ['bcfloor', ['num']];
+
+        yield 'bcceil' => ['bcceil', ['num']];
+
+        yield 'bcround' => ['bcround', ['num', 'precision', 'mode']];
+
+        yield 'bcdivmod' => ['bcdivmod', ['num1', 'num2', 'scale']];
+    }
+
+    /**
+     * The polyfill takes the same parameter names as the native functions, for calls
+     * with named arguments (#81).
+     *
+     * @param list<string> $expected
+     */
+    #[DataProvider('provideParameterNamesMatchNativeCases')]
+    public function testParameterNamesMatchNative(string $function, array $expected): void
+    {
+        $parameters = (new \ReflectionFunction($function))->getParameters();
+
+        $this->assertSame($expected, array_map(static fn (\ReflectionParameter $parameter): string => $parameter->name, $parameters));
+    }
+
+    /**
+     * Calls with the named arguments of the native functions (#81).
+     */
+    public function testNamedArguments(): void
+    {
+        $this->assertSame('3.14', bcadd(num1: '1.1', num2: '2.04', scale: 2));
+        $this->assertSame('-0.94', bcsub(num1: '1.1', num2: '2.04', scale: 2));
+        $this->assertSame('2.244', bcmul(num1: '1.1', num2: '2.04', scale: 3));
+        $this->assertSame('0.53', bcdiv(num1: '1.1', num2: '2.04', scale: 2));
+        $this->assertSame('1.1', bcmod(num1: '5.1', num2: '2', scale: 1));
+        $this->assertSame(-1, bccomp(num1: '1.1', num2: '2.04', scale: 2));
+        $this->assertSame('1024', bcpow(num: '2', exponent: '10'));
+        $this->assertSame('4', bcpowmod(num: '4', exponent: '3', modulus: '5'));
+        $this->assertSame('1.41', bcsqrt(num: '2', scale: 2));
+        $this->assertSame('1', bcfloor(num: '1.5'));
+        $this->assertSame('2', bcceil(num: '1.5'));
+        $this->assertSame('1.6', bcround(num: '1.55', precision: 1, mode: \RoundingMode::HalfEven));
+        $this->assertSame(['2', '1.1'], bcdivmod(num1: '5.1', num2: '2', scale: 1));
+
+        $scale = bcscale();
+
+        try {
+            $this->assertSame($scale, bcscale(scale: 3));
+            $this->assertSame(3, bcscale());
+        } finally {
+            bcscale($scale);
+        }
+    }
 }
