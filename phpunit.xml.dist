@@ -8,7 +8,7 @@
   cacheDirectory=".phpunit.cache"
   >
   <testsuites>
-    <testsuite name="phpseclib Unit Test Suite">
+    <testsuite name="bcmath-polyfill Unit Test Suite">
       <directory>tests/</directory>
     </testsuite>
   </testsuites>

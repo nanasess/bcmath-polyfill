@@ -19,7 +19,7 @@ permissions:
 
 jobs:
     fuzz:
-        name: Fuzz (PHP ${{ matrix.php-version }}, phpseclib ${{ matrix.phpseclib }})
+        name: Fuzz (PHP ${{ matrix.php-version }})
         timeout-minutes: 30
         runs-on: ubuntu-latest
         env:
@@ -41,8 +41,6 @@ jobs:
                         echo "::error::The native bcmath extension is not loaded"
                         exit 1
                     fi
-            -   name: Pin phpseclib ${{ matrix.phpseclib }}
-                run: composer require --no-update --no-interaction 'phpseclib/phpseclib:${{ matrix.phpseclib }}'
             -   name: Composer Install
                 run: composer install --no-interaction --no-cache
             -   name: Fuzz
@@ -53,9 +51,3 @@ jobs:
             fail-fast: false
             matrix:
                 php-version: ['8.1', '8.2', '8.3', '8.4', '8.5', '8.6']
-                phpseclib: ['^4.0']
-                include:
-                    -   php-version: '8.1'
-                        phpseclib: '^3.0'
-                    -   php-version: '8.6'
-                        phpseclib: '^3.0'

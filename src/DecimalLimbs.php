@@ -14,9 +14,9 @@ namespace bcmath_compat;
  * Multiplication, division, square roots and powers of non-negative integers, computed
  * on arrays of decimal limbs (#127).
  *
- * BCMath uses this class when GMP is not available. phpseclib's pure PHP engines keep
- * numbers in binary limbs, and converting a decimal string to them and back costs more
- * than the arithmetic itself. A limb here holds DIGITS decimal digits, so the conversion
+ * BCMath uses this class when GMP is not available. phpseclib's pure PHP engines, which
+ * computed these before 2.0, keep numbers in binary limbs, and converting a decimal
+ * string to them and back costs more than the arithmetic itself. A limb here holds DIGITS decimal digits, so the conversion
  * is only a split and a join of the digit string.
  *
  * Limb arrays are lists of ints in 0..BASE - 1, least significant first, and have no
