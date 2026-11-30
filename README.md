@@ -40,6 +40,7 @@ composer require nanasess/bcmath-polyfill
 - `phpseclib/phpseclib` is not installed with this package any more. If your code uses phpseclib, require it yourself.
 - `BigInteger::setEngine()` no longer affects the polyfill. It uses ext-gmp whenever it is loaded.
 - The `bcmath_compat\Math\BigInteger` alias is removed, and so are the methods of `bcmath_compat\BCMath` that took a `BigInteger`: `format()`, `isNegative()`, and the protected `prepareBigIntegerInputs()` and `formatFinalResult()`.
+- The parameters of `bcadd()`, `bcsub()`, `bcmul()`, `bcdiv()`, `bcmod()`, `bccomp()` and `bcsqrt()` are renamed to those of the native functions (`$num1`, `$num2` and `$num`), so calls with named arguments work as with the extension ([#81](https://github.com/nanasess/bcmath-polyfill/issues/81)). Calls with the old names (`left_operand:`, `dividend:`, `operand:` and so on) must use the native ones.
 
 ## 🔧 Usage
 
